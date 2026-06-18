@@ -51,7 +51,9 @@ gh repo clone "$TEMPLATE_OWNER/$TEMPLATE_REPO" . -- --branch "$template" --singl
 # 6. update git config
 # -------------------------
 git remote rename origin upstream
+git checkout -b "upstream"
 git checkout -b "$default_branch"
+git branch --set-upstream-to="upstream/$template" "upstream"
 git branch -d "$template"
 
 
