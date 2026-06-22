@@ -212,7 +212,7 @@ messages = {
 def _add_http_status(app: FastAPI, code, en, de, text):
     def render_template(request, exc):
         from main import consts
-        from main import home
+        from main import index
         from utils import url_for
 
         return templates.TemplateResponse(
@@ -224,7 +224,7 @@ def _add_http_status(app: FastAPI, code, en, de, text):
                 "name_de": de,
                 "text": text,
                 **consts(),
-                "home_url": url_for(home),
+                "home_url": url_for(index),
             },
             status_code=code,
         )
