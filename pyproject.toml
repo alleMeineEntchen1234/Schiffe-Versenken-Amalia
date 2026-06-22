@@ -15,6 +15,7 @@ dependencies = [
 	"sentry-sdk[fastapi]",
 	"semantic-version",
 	"packaging",
+	"httpx[http2]",
 ]
 [project.optional-dependencies]
 dev = ["mypy", "deptry"]
