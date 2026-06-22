@@ -4,6 +4,8 @@ from fastapi import FastAPI, Request
 from fastapi.responses import FileResponse
 
 
+from fastapi_esbuild.bundler import Bundler, Config as BundlerConfig
+from utils.jinja2 import template_loader
 from utils.logging import dont_log
 from utils import url_for
 import live_reloading
@@ -41,6 +43,40 @@ def consts():
         "LIVE_RELOADING_JS": url_for(live_reloading.js),
     }
     return d
+
+
+bundler = Bundler(
+    BundlerConfig(
+        build_on_startup=env.build_on_startup,
+        minify=env.is_prod,
+        sourcemap=not env.is_prod,
+    ),
+    pathlib.Path(__file__).parent / "frontend",
+    user_templates=template_loader(
+        pathlib.Path(__file__).parent / "templates", prefix="user_templates/"
+    ),
+    user_template_ctx=lambda _: consts(),
+)
+app.get("/bundled_assets/{path:path}")(bundler.get_file)
+
+
+@live_reloading.reload_listener
+def rebuild(file: str | None):
+    if file is None:
+        bundler.reload()
+        return
+    if (pathlib.Path(__file__).parent / file).is_relative_to(
+        pathlib.Path(__file__).parent / "frontend"
+    ):
+        bundler.reload()
+
+
+@app.get("/")
+def index(request: Request):
+    return bundler.spa_response(request, "index.tsx", "Startseite")
+
+
+bundler.add_build_file("index.tsx")
 
 
 @app.get("/")

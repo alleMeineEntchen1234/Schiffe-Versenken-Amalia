@@ -15,6 +15,8 @@ class config(BaseModel):
 
     live_reload: bool = False
 
+    build_on_startup: bool = False
+
     fastapi_options: dict[str, Any] = {}
 
 

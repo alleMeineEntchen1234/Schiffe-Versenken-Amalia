@@ -13,6 +13,8 @@ dependencies = [
 	"jinja2",
 	"furl",
 	"sentry-sdk[fastapi]",
+	"semantic-version",
+	"packaging",
 ]
 [project.optional-dependencies]
 dev = ["mypy", "deptry"]
