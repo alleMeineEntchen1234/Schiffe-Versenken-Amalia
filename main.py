@@ -78,12 +78,6 @@ def index(request: Request):
 
 bundler.add_build_file("index.tsx")
 
-
-@app.get("/")
-def home(request: Request):
-    return templates.TemplateResponse(request, "index.html", {**consts()})
-
-
 favicon_path = staticfilesdir / "favicon.ico"
 if favicon_path.exists():
 
