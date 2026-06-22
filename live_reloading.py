@@ -1,3 +1,6 @@
+import asyncio
+from typing import Awaitable, Callable
+
 from utils.logging import dont_log
 from utils import Jinja2Templates, url_for
 from fastapi import Request, WebSocket, APIRouter, WebSocketDisconnect
@@ -44,7 +47,21 @@ def js(request: Request):
     )
 
 
-async def reload():
+reload_listeners: list[Callable[[str | None], Awaitable[None]]] = []
+
+
+def reload_listener(listener: Callable[[str | None], None | Awaitable[None]]):
+    async def wrapper(file: str | None):
+        res = listener(file)
+        if isinstance(res, Awaitable):
+            await res
+
+    reload_listeners.append(wrapper)
+    return listener
+
+
+@reload_listener
+async def reload(_):
     global version_uuid
     version_uuid = str(uuid.uuid4())
     for websocket in websocket_connections:
@@ -53,10 +70,10 @@ async def reload():
 
 @router.post("/reload", tags=["live_reloading"])
 async def reload_endpoint(file: str | None = None):
-    if file is None:
-        await reload()
-        return True
-    if file.endswith(".py") or file in ["env.json"]:
+    if not env.live_reload:
         return False
-    await reload()
-    return True
+
+    if file is not None and file.endswith(".py"):
+        return False
+
+    await asyncio.gather(*[listener(file) for listener in reload_listeners])
