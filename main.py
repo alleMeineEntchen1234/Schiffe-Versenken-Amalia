@@ -1,7 +1,9 @@
 import pathlib
+from typing import Literal
 from fastapi.staticfiles import StaticFiles
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse
+from pydantic import BaseModel, ConfigDict
 
 
 from fastapi_esbuild.bundler import Bundler, Config as BundlerConfig
@@ -77,6 +79,58 @@ def index(request: Request):
 
 
 bundler.add_build_file("index.tsx")
+
+
+class Schiff(BaseModel):
+    schiff: str
+    position: str
+    richtung: Literal["nach-links", "nach-unten"]
+
+
+class Spiel(BaseModel):
+    model_config = ConfigDict(arbitrary_types_allowed=True)
+
+    spieler1: WebSocket | None = None
+    spieler1_schiffe: list[Schiff] | None = None
+    spieler2: WebSocket | None = None
+    spieler2_schiffe: list[Schiff] | None = None
+
+
+spiele: dict[str, Spiel] = {}
+
+
+@app.websocket("/ws")
+async def ws(websocket: WebSocket, name: str):
+    await websocket.accept()
+    if name not in spiele:
+        spiele[name] = Spiel()
+    spiel = spiele[name]
+    if spiel.spieler1 is None:
+        spiel.spieler1 = websocket
+    else:
+        spiel.spieler2 = websocket
+    try:
+        if spiel.spieler1 is not None and spiel.spieler2 is not None:
+            await spiel.spieler1.send_json({"event": "Spiel_startet"})
+            await spiel.spieler2.send_json({"event": "Spiel_startet"})
+        data = await websocket.receive_json()
+        assert data["event"] == "Schiff"
+        if spiel.spieler1 is websocket:
+            spiel.spieler1_schiffe = data["schiffe"]
+        else:
+            spiel.spieler2_schiffe = data["schiffe"]
+        if spiel.spieler1_schiffe is not None and spiel.spieler2_schiffe is not None:
+            assert spiel.spieler1 is not None and spiel.spieler2 is not None
+            await spiel.spieler1.send_json({"event": "gegner_schießt"})
+            await spiel.spieler2.send_json({"event": "schießen"})
+        await websocket.receive_json()
+    except WebSocketDisconnect:
+        try:
+            del spiele[name]
+        except KeyError:
+            pass
+        await websocket.close()
+
 
 favicon_path = staticfilesdir / "favicon.ico"
 if favicon_path.exists():
