@@ -3,7 +3,7 @@ from typing import Literal
 from fastapi.staticfiles import StaticFiles
 from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 
 from fastapi_esbuild.bundler import Bundler, Config as BundlerConfig
@@ -23,6 +23,16 @@ if env.sentry.backend_config is not None:
     )
 
 app = FastAPI(**env.fastapi_options)
+
+REIHEN = ["1", "2", "3", "4", "5", "6", "7", "8"]
+SPALTEN = ["A", "B", "C", "D", "E", "F", "G", "H"]
+SCHIFFGROESSEN = {
+    "Zerstörer": 2,
+    "UBoot": 3,
+    "Kreuzer": 3,
+    "Schlachtschiff": 4,
+    "Flugzeugträger": 5,
+}
 
 templates = Jinja2Templates(pathlib.Path(__file__).parent / "templates")
 
@@ -87,13 +97,49 @@ class Schiff(BaseModel):
     richtung: Literal["nach-links", "nach-unten"]
 
 
+def felder(schiff: Schiff):
+    x = SPALTEN.index(schiff.position[0])
+    y = REIHEN.index(schiff.position[1])
+    felder = []
+    for i in range(SCHIFFGROESSEN[schiff.schiff]):
+        if schiff.richtung == "nach-links":
+            felder.append(SPALTEN[x + i] + REIHEN[y])
+        if schiff.richtung == "nach-unten":
+            felder.append(SPALTEN[x] + REIHEN[y + i])
+    return felder
+
+
+def schießen(
+    treffer: set[str], schiffe: list[Schiff], feld: str
+) -> Literal["getroffen", "nicht_getroffen", "versenkt"]:
+    for schiff in schiffe:
+        if feld in felder(schiff):
+            treffer.add(feld)
+            for s in felder(schiff):
+                if s not in treffer:
+                    return "getroffen"
+            return "versenkt"
+    return "nicht_getroffen"
+
+
+def gewonnen(schiffe: list[Schiff], treffer: set[str]):
+    for schiff in schiffe:
+        for feld in felder(schiff):
+            if feld not in treffer:
+                return False
+    return True
+
+
 class Spiel(BaseModel):
     model_config = ConfigDict(arbitrary_types_allowed=True)
 
     spieler1: WebSocket | None = None
     spieler1_schiffe: list[Schiff] | None = None
+    treffer_feld1: set[str] = Field(default_factory=set)
+
     spieler2: WebSocket | None = None
     spieler2_schiffe: list[Schiff] | None = None
+    treffer_feld2: set[str] = Field(default_factory=set)
 
 
 spiele: dict[str, Spiel] = {}
@@ -116,14 +162,63 @@ async def ws(websocket: WebSocket, name: str):
         data = await websocket.receive_json()
         assert data["event"] == "Schiff"
         if spiel.spieler1 is websocket:
-            spiel.spieler1_schiffe = data["schiffe"]
+            spiel.spieler1_schiffe = [Schiff.model_validate(s) for s in data["schiffe"]]
         else:
-            spiel.spieler2_schiffe = data["schiffe"]
+            spiel.spieler2_schiffe = [Schiff.model_validate(s) for s in data["schiffe"]]
         if spiel.spieler1_schiffe is not None and spiel.spieler2_schiffe is not None:
             assert spiel.spieler1 is not None and spiel.spieler2 is not None
             await spiel.spieler1.send_json({"event": "gegner_schießt"})
             await spiel.spieler2.send_json({"event": "schießen"})
-        await websocket.receive_json()
+        while True:
+            data = await websocket.receive_json()
+            assert (
+                spiel.spieler1_schiffe is not None
+                and spiel.spieler2_schiffe is not None
+            )
+            assert spiel.spieler1 is not None and spiel.spieler2 is not None
+            assert data["event"] == "schießen"
+            if spiel.spieler1 is websocket:
+                res = schießen(
+                    spiel.treffer_feld2, spiel.spieler2_schiffe, data["feld"]
+                )
+                if gewonnen(spiel.spieler2_schiffe, spiel.treffer_feld2):
+                    await spiel.spieler1.send_json({"event": "end", "win": True})
+                    await spiel.spieler2.send_json({"event": "end", "win": False})
+                    break
+                await spiel.spieler1.send_json(
+                    {"event": "shoot_result", "feld": data["feld"], "result": res}
+                )
+                await spiel.spieler2.send_json(
+                    {"event": "other_shoot_result", "feld": data["feld"], "result": res}
+                )
+            else:
+                res = schießen(
+                    spiel.treffer_feld1,
+                    spiel.spieler1_schiffe,
+                    data["feld"],
+                )
+
+                if gewonnen(spiel.spieler1_schiffe, spiel.treffer_feld1):
+                    await spiel.spieler2.send_json({"event": "end", "win": True})
+                    await spiel.spieler1.send_json({"event": "end", "win": False})
+                    break
+
+                await spiel.spieler2.send_json(
+                    {
+                        "event": "shoot_result",
+                        "feld": data["feld"],
+                        "result": res,
+                    }
+                )
+
+                await spiel.spieler1.send_json(
+                    {
+                        "event": "other_shoot_result",
+                        "feld": data["feld"],
+                        "result": res,
+                    }
+                )
+
     except WebSocketDisconnect:
         try:
             del spiele[name]

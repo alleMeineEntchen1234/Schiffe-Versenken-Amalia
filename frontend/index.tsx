@@ -277,7 +277,8 @@ function useWebSocket(onMessage: (data: any) => void) {
 function Spiel({
 	sendWsMessage,
 	eigeneSchiffe,
-	gegnerSchuesse,
+	eigeneTreffer,
+	gegnerTreffer,
 }: {
 	sendWsMessage: (data: any) => void;
 	eigeneSchiffe: {
@@ -285,25 +286,25 @@ function Spiel({
 		position: string;
 		richtung: "nach-links" | "nach-unten";
 	}[];
-	gegnerSchuesse: Record<string, boolean>;
+	eigeneTreffer: Record<string, "getroffen" | "versenkt">;
+	gegnerTreffer: Record<string, "getroffen" | "nicht_getroffen" | "versenkt">;
 }) {
-	function hatSchiff(pos: string) {
-		for (const s of eigeneSchiffe) {
-			const länge = schiffgroessen[s.schiff];
+	function feldHatSchiff(feld: string) {
+		for (const schiff of eigeneSchiffe) {
+			const startX = spalten.indexOf(schiff.position[0]);
+			const startY = reihen.indexOf(schiff.position[1]);
 
-			const startSpalte = spalten.indexOf(s.position[0]);
-			const startReihe = reihen.indexOf(s.position.slice(1));
+			for (let i = 0; i < schiffgroessen[schiff.schiff]; i++) {
+				const pos =
+					schiff.richtung === "nach-links"
+						? spalten[startX + i] + reihen[startY]
+						: spalten[startX] + reihen[startY + i];
 
-			for (let i = 0; i < länge; i++) {
-				const feld =
-					s.richtung === "nach-links"
-						? spalten[startSpalte + i] + reihen[startReihe]
-						: spalten[startSpalte] + reihen[startReihe + i];
-
-				if (feld === pos) return true;
+				if (pos === feld) {
+					return true;
+				}
 			}
 		}
-
 		return false;
 	}
 
@@ -311,27 +312,21 @@ function Spiel({
 		<div style={{ display: "flex", gap: 40 }}>
 			<div>
 				<h3>Eigene Schiffe</h3>
-
 				<Feld
 					feld={(reihe, spalte) => {
 						const pos = spalte + reihe;
-
-						const schiff = hatSchiff(pos);
-						const beschossen = pos in gegnerSchuesse;
-						const getroffen = gegnerSchuesse[pos];
-
-						let color = "white";
-
-						if (schiff) color = "blue";
-						if (beschossen && !schiff) color = "lightgray";
-						if (beschossen && getroffen) color = "red";
 
 						return (
 							<div
 								style={{
 									width: "100%",
 									height: "100%",
-									backgroundColor: color,
+									backgroundColor:
+										pos in eigeneTreffer
+											? "red"
+											: feldHatSchiff(pos)
+												? "blue"
+												: "white",
 								}}
 							/>
 						);
@@ -341,23 +336,31 @@ function Spiel({
 
 			<div>
 				<h3>Gegner</h3>
-
 				<Feld
 					feld={(reihe, spalte) => {
 						const pos = spalte + reihe;
+						const result = gegnerTreffer[pos];
+
+						let color = "white";
+						if (result === "nicht_getroffen") color = "lightgray";
+						if (result === "getroffen") color = "red";
+						if (result === "versenkt") color = "darkred";
 
 						return (
 							<div
-								onClick={() =>
+								onClick={() => {
+									if (result) return; // don't shoot twice
+
 									sendWsMessage({
-										event: "schuss",
+										event: "schießen",
 										feld: pos,
-									})
-								}
+									});
+								}}
 								style={{
 									width: "100%",
 									height: "100%",
-									cursor: "pointer",
+									cursor: result ? "default" : "pointer",
+									backgroundColor: color,
 								}}
 							/>
 						);
@@ -369,88 +372,127 @@ function Spiel({
 }
 function App() {
 	const [state, setState] = useState<State>("login");
-	const [name, setName] = useState<string>("");
-	const [shots, setShots] = useState<{ [k: string]: string }>({});
-	const [enemyShots, setEnemyShots] = useState<{ [k: string]: string }>({});
+	const [name, setName] = useState("");
+
+	const [eigeneSchiffe, setEigeneSchiffe] = useState<
+		{
+			schiff: string;
+			position: string;
+			richtung: "nach-links" | "nach-unten";
+		}[]
+	>([]);
+
+	const [eigeneTreffer, setEigeneTreffer] = useState<
+		Record<string, "getroffen" | "versenkt">
+	>({});
+	const [gegnerTreffer, setGegnerTreffer] = useState<
+		Record<string, "getroffen" | "nicht_getroffen" | "versenkt">
+	>({});
+
 	function onWsMessage(data: any) {
 		console.log(data);
-		if (data.event == "Spiel_startet") {
-			setState("platzieren");
-		}
-		if (data.event == "gegner_schießt") {
-			setState("GegnerSchießt");
-		}
-		if (data.event == "schießen") {
-			setState("schießen");
-		}
-		if (data.event == "shoot_result") {
-			setShots((s) => ({
-				...s,
-				[data.feld]: data.result,
-			}));
-		}
 
-		if (data.event == "other_shoot_result") {
-			setEnemyShots((s) => ({
-				...s,
-				[data.feld]: data.result,
-			}));
-			setState("schießen");
-		}
+		switch (data.event) {
+			case "Spiel_startet":
+				setState("platzieren");
+				break;
 
-		if (data.event == "schießen") {
-			setState("schießen");
-		}
+			case "gegner_schießt":
+				setState("GegnerSchießt");
+				break;
 
-		if (data.event == "gegner_schießt") {
-			setState("GegnerSchießt");
-		}
+			case "schießen":
+				setState("schießen");
+				break;
 
-		if (data.event == "end") {
-			alert(data.win ? "Gewonnen!" : "Verloren!");
+			case "other_shoot_result":
+				setEigeneTreffer((old) => ({
+					...old,
+					[data.feld]: data.result,
+				}));
+				setState("schießen");
+				break;
+
+			case "shoot_result":
+				setGegnerTreffer((old) => ({
+					...old,
+					[data.feld]: data.result,
+				}));
+				setState("GegnerSchießt");
+				break;
+
+			case "end":
+				alert(data.win ? "Gewonnen!" : "Verloren!");
+				setState("login");
+				break;
 		}
 	}
+
 	const { connect, send } = useWebSocket(onWsMessage);
 
 	useEffect(() => {
 		if (state === "AufGegnerWarten") {
 			connect(
-				`ws://${window.location.host}/ws?${new URLSearchParams({ name })}`,
+				`${window.location.protocol.replace("http", "ws")}//${window.location.host}/ws?${new URLSearchParams(
+					{
+						name,
+					},
+				)}`,
 			);
 		}
 	}, [state, name, connect]);
+
 	return (
 		<div>
 			<style>{`
 				table {
-					background-color: black;
+					background:black;
 				}
 				td{
+					width:20px;
+					height:20px;
+					background:white;
 					text-align:center;
-					background-color: white;
-					width: 20px;
-					height: 20px;
 				}
-				`}</style>
-			<div>
-				<h1>SCHIFFE VERSENKEN!</h1>
-				{state == "login" && (
-					<Login name={name} setName={setName} setState={setState} />
-				)}
-				{state == "AufGegnerWarten" && <h2> Auf Gegner warten </h2>}
-				{state == "GegnerSchiffe" && (
-					<h2> Gegner platziert Schiffe </h2>
-				)}
-				{state == "GegnerSchießt" && <h2> Gegner schießt </h2>}
-				{state == "platzieren" && (
-					<Platzieren sendWsMessage={send} setState={setState} />
-				)}
-				{(state == "schießen" || state == "GegnerSchießt") && (
-					<Spiel sendWsMessage={send} />
-				)}
-			</div>
+			`}</style>
+
+			<h1>SCHIFFE VERSENKEN!</h1>
+
+			{state === "login" && (
+				<Login name={name} setName={setName} setState={setState} />
+			)}
+
+			{state === "AufGegnerWarten" && <h2>Auf Gegner warten…</h2>}
+
+			{state === "platzieren" && (
+				<Platzieren
+					sendWsMessage={(msg) => {
+						setEigeneSchiffe(msg.schiffe);
+						send(msg);
+					}}
+					setState={setState}
+				/>
+			)}
+
+			{state === "GegnerSchiffe" && <h2>Gegner platziert Schiffe…</h2>}
+
+			{(state === "schießen" || state === "GegnerSchießt") && (
+				<>
+					<h2>
+						{state === "schießen"
+							? "Du bist am Zug"
+							: "Gegner ist am Zug"}
+					</h2>
+
+					<Spiel
+						sendWsMessage={send}
+						eigeneSchiffe={eigeneSchiffe}
+						eigeneTreffer={eigeneTreffer}
+						gegnerTreffer={gegnerTreffer}
+					/>
+				</>
+			)}
 		</div>
 	);
 }
-
 ReactDOM.createRoot(document.getElementById("app")!).render(<App />);

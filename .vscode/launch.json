@@ -13,7 +13,9 @@
                 "main:app",
                 "--reload",
                 "--reload-include",
-                "env.json"
+                "env.json",
+                "--host",
+                "0.0.0.0",
             ],
             "jinja": true
         }
