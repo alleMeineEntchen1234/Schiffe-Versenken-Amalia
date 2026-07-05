@@ -3,7 +3,7 @@ from typing import Callable, cast
 
 import uvicorn.protocols.websockets.websockets_impl
 
-dont_log_list = set()
+dont_log_list: set[Callable] = set()
 
 
 def dont_log(func: Callable):

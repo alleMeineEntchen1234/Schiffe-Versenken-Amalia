@@ -17,5 +17,5 @@ dependencies = [
 	"packaging",
 	"httpx[http2]",
 ]
-[project.optional-dependencies]
-dev = ["mypy", "deptry"]
+[dependency-groups]
+dev = ["mypy", "deptry", "types-PySocks", "types-gevent"]
